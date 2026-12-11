@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "claude-xmpp-bridge"
-version = "0.12.0"
+version = "0.12.1"
 description = "XMPP bridge for Claude Code — route messages between Jabber and Claude sessions"
 readme = "README.md"
 license = "MIT"
@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Communications :: Chat",
 ]
-dependencies = ["slixmpp>=1.8", "mcp>=1.26"]
+dependencies = ["slixmpp>=1.8", "mcp>=1.26,<2"]
 
 [project.optional-dependencies]
 dev = [
