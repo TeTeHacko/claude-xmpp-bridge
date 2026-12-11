@@ -19,7 +19,7 @@ import slixmpp
 
 from . import __version__
 from .audit import AuditLogger
-from .config import DEFAULT_SOURCE_ICONS, MAX_SOURCE_LEN, Config
+from .config import DEFAULT_SOURCE_ICONS, MAX_SOURCE_LEN, SPOOL_NAME_RE, Config
 from .email_notify import send_email
 from .ledger import MessageLedger
 from .locks import project_matches, read_legacy_lock_hints, short_path
@@ -144,6 +144,16 @@ class XMPPBridge:
 
         log.info("XMPP message: %s", body[:80])
 
+        # Reply hooks first: they must win even over a pending ask, or an
+        # approval typed while some session waits for an answer would be eaten.
+        hook_reply = self._run_reply_hook(body)
+        if hook_reply is not None:
+            self.audit.log(
+                "XMPP_IN", from_jid=sender, allowed=True, body=body, body_len=len(body), routed_to="reply_hook"
+            )
+            self._xmpp_send(hook_reply)
+            return
+
         # If there is a pending ask, the incoming message is the answer
         if self._ask_queue and not body.startswith("/"):
             pending = self._ask_queue[0]
@@ -160,6 +170,29 @@ class XMPPBridge:
         else:
             self.audit.log("XMPP_IN", from_jid=sender, allowed=True, body=body, body_len=len(body), routed_to="session")
             await self._send_to_session(None, body)
+
+    def _run_reply_hook(self, body: str) -> str | None:
+        """Drop a spool file for the first reply hook that fully matches; None if none does."""
+        for hook in self.config.reply_hooks:
+            m = hook.pattern.fullmatch(body)
+            if not m:
+                continue
+            item = m.group(1) or ""
+            if not SPOOL_NAME_RE.fullmatch(item):
+                log.warning("Reply hook %s: refused spool name %r", hook.name, item)
+                return f"{hook.name}: refused {item!r} (not a plain name)"
+            try:
+                hook.spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+                (hook.spool / item).touch()
+            except OSError as exc:
+                log.error("Reply hook %s failed: %s", hook.name, exc)
+                return f"{hook.name}: failed to hand over {item}: {exc}"
+            log.info("Reply hook %s: %s -> %s", hook.name, item, hook.spool)
+            try:
+                return hook.reply.format(m.group(0), *m.groups())
+            except (IndexError, KeyError, ValueError):
+                return f"{hook.name}: {item} handed over"
+        return None
 
     async def _handle_command(self, body: str) -> None:
         parts = body.split(None, 1)

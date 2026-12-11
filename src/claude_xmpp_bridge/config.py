@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import stat
 import tomllib
@@ -14,6 +15,9 @@ log = logging.getLogger(__name__)
 
 CONFIG_DIR = Path.home() / ".config" / "claude-xmpp-bridge"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
+# Reply hooks live in their own file so that config.toml (which may hold the
+# socket token) never has to be edited to add one.
+REPLY_HOOKS_FILE = CONFIG_DIR / "reply_hooks.toml"
 LEGACY_CREDENTIALS_FILE = Path.home() / ".config" / "xmpp-notify" / "credentials"
 DEFAULT_SOCKET_PATH = Path.home() / ".claude" / "bridge.sock"
 DEFAULT_DB_PATH = Path.home() / ".claude" / "bridge.db"
@@ -30,6 +34,23 @@ DEFAULT_SOURCE_ICONS: dict[str | None, str] = {
 
 # Maximum allowed length for a source field value
 MAX_SOURCE_LEN = 64
+
+
+# A spool file name taken from a message: no path separators, no leading dot.
+SPOOL_NAME_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
+
+
+@dataclass(frozen=True)
+class ReplyHook:
+    """An incoming message that fully matches ``pattern`` is not routed to a
+    session: the bridge creates an empty file named after the first capture
+    group in ``spool`` and answers ``reply`` (``{0}`` = whole message,
+    ``{1}``... = groups). Whatever watches the spool does the actual work."""
+
+    name: str
+    pattern: re.Pattern[str]
+    spool: Path
+    reply: str
 
 
 @dataclass(frozen=True)
@@ -56,6 +77,7 @@ class Config:
     # Per-source icons: keys are source strings (or None for default/unknown).
     # Loaded from [source_icons] TOML section; missing keys fall back to DEFAULT_SOURCE_ICONS.
     source_icons: dict[str | None, str] = field(default_factory=dict)
+    reply_hooks: tuple[ReplyHook, ...] = ()
 
     def __repr__(self) -> str:
         token_repr = "'***'" if self.socket_token else "None"
@@ -68,7 +90,8 @@ class Config:
             f"smtp_host={self.smtp_host!r}, smtp_port={self.smtp_port!r}, "
             f"smtp_starttls={self.smtp_starttls!r}, "
             f"email_threshold={self.email_threshold!r}, "
-            f"source_icons={self.source_icons!r})"
+            f"source_icons={self.source_icons!r}, "
+            f"reply_hooks={tuple(h.name for h in self.reply_hooks)!r})"
         )
 
 
@@ -300,7 +323,45 @@ def load_config(
         smtp_starttls=smtp_starttls,
         email_threshold=email_threshold,
         source_icons=source_icons,
+        reply_hooks=load_reply_hooks(),
     )
+
+
+def load_reply_hooks(path: Path | None = None) -> tuple[ReplyHook, ...]:
+    """Load ``[[hook]]`` tables from reply_hooks.toml (or $CLAUDE_XMPP_REPLY_HOOKS).
+
+    Example::
+
+        [[hook]]
+        name = "auction-buy"
+        pattern = '(?i)ok\\s+(\\d{5,10})'
+        spool = "~/.local/state/rfa-hetzner-auction-watch/approve"
+        reply = "ok {1}: handed to the auction watcher"
+    """
+    if path is None:
+        env = os.environ.get("CLAUDE_XMPP_REPLY_HOOKS")
+        path = Path(env).expanduser() if env else REPLY_HOOKS_FILE
+    raw = _read_toml(path).get("hook", [])
+    if not isinstance(raw, list):
+        raise SystemExit(f"Error: {path}: 'hook' must be an array of tables ([[hook]])")
+    hooks: list[ReplyHook] = []
+    for i, h in enumerate(raw):
+        if not isinstance(h, dict):
+            raise SystemExit(f"Error: {path}: hook #{i + 1} is not a table")
+        name = str(h.get("name") or f"hook{i + 1}")
+        try:
+            pattern = re.compile(str(h["pattern"]))
+            spool = Path(str(h["spool"])).expanduser()
+        except KeyError as exc:
+            raise SystemExit(f"Error: {path}: hook {name!r} needs {exc.args[0]!r}") from None
+        except re.error as exc:
+            raise SystemExit(f"Error: {path}: hook {name!r} has an invalid pattern: {exc}") from None
+        if pattern.groups < 1:
+            raise SystemExit(f"Error: {path}: hook {name!r} pattern needs a capture group (the spool file name)")
+        if not spool.is_absolute():
+            raise SystemExit(f"Error: {path}: hook {name!r} spool must be an absolute path")
+        hooks.append(ReplyHook(name=name, pattern=pattern, spool=spool, reply=str(h.get("reply", "{0}: ok"))))
+    return tuple(hooks)
 
 
 def load_notify_config(

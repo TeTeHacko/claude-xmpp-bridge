@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-11
+
+### Added
+- **Reply hooks** (`~/.config/claude-xmpp-bridge/reply_hooks.toml`, `$CLAUDE_XMPP_REPLY_HOOKS`). A message that fully matches a hook's pattern drops an empty file named after the first capture group into the hook's spool directory and gets the hook's reply. It is not routed to a session or to a pending ask. First use: approving a Hetzner auction purchase with `ok <id>`, which rfa-hetzner-auction-watch picks up through a systemd `.path` unit. The bridge itself never runs anything.
+
 ## [0.11.2] - 2026-10-21
 
 ### Fixed

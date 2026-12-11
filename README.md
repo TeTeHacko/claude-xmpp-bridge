@@ -188,6 +188,29 @@ Each record is one JSON object per line:
 
 Audited events: `BRIDGE_START`, `BRIDGE_STOP`, `XMPP_IN`, `XMPP_OUT`, `XMPP_REJECTED`, `TOKEN_REJECTED`, `SESSION_REGISTERED`, `SESSION_REPLACED`, `SESSION_LIMIT_HIT`, `SESSION_UNREGISTERED`, `SESSION_EXPIRED`, `SESSION_STATE`, `TERMINAL_SEND`, `TERMINAL_SEND_FAILED`, `ASK_QUEUED`, `ASK_ANSWERED`, `ASK_TIMEOUT`, `RELAY_SENT`, `RELAY_FAILED`, `BROADCAST_SENT`, `MCP_SEND`, `MCP_BROADCAST`, `MCP_RECEIVE`, `SOCKET_CMD`.
 
+### Reply hooks
+
+A reply hook lets a local program act on a short answer from you, such as
+approving a purchase with `ok 3131718`, without anything being typed into an
+agent session. Hooks live in `~/.config/claude-xmpp-bridge/reply_hooks.toml`
+(or `$CLAUDE_XMPP_REPLY_HOOKS`), apart from `config.toml`:
+
+```toml
+[[hook]]
+name = "auction-buy"
+pattern = '(?i)ok\s+(\d{5,10})'          # must match the WHOLE message
+spool = "~/.local/state/rfa-hetzner-auction-watch/approve"
+reply = "ok {1}: handed to the auction watcher"   # {0} = message, {1}.. = groups
+```
+
+A message from the authorized recipient that fully matches `pattern` creates
+an empty file named after the first capture group in `spool` (mode 0700),
+answers `reply`, and is not routed anywhere else, not even to a pending ask.
+The bridge only drops the file; the program watching the spool (for example a
+systemd `.path` unit) checks it and does the work. Names other than plain
+`[A-Za-z0-9._-]` (no leading dot) are refused. Audited as `routed_to: "reply_hook"`.
+Hooks are read at start: restart the bridge after editing the file.
+
 ### Email relay
 
 When a notification exceeds `email_threshold` characters, the bridge sends the full
@@ -244,6 +267,7 @@ Send these from your Jabber client to the bot:
 | `/N message` | Send message to session #N |
 | `/help` | Show help |
 | _plain text_ | Send to last active session |
+| _reply hook match_ | Handed to a local program through a spool directory (see below) |
 
 Sessions are shown with a tool tag: `[screen]`, `[tmux]`, `[🧠screen]` (OpenCode), `[read-only]`.
 The active session is marked with `*`.

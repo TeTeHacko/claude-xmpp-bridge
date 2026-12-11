@@ -64,7 +64,7 @@
 
 export const XmppBridgePlugin = async (input) => {
   const { client, directory, $ } = input
-   const PLUGIN_VERSION = "0.11.2"
+   const PLUGIN_VERSION = "0.12.0"
   const pluginRef = (() => {
     try {
       // eslint-disable-next-line no-undef
